@@ -1,11 +1,18 @@
 import {
   ComponentType,
   CSSProperties,
+  useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { LEVELS, LevelIcon, starsFor, useGame } from "@/entities/game";
+import {
+  LEVELS,
+  LevelIcon,
+  LevelKind,
+  starsFor,
+  useGame,
+} from "@/entities/game";
 import { useAudio } from "@/shared/api/audio";
 import { useNavFocus } from "@/shared/lib";
 import { Button, IconBack, IconSnow } from "@/shared/ui";
@@ -20,7 +27,6 @@ import {
   PatternTask,
   TaskProps,
 } from "@/features/tasks";
-import { LevelKind } from "@/entities/game";
 
 const TASKS: Record<LevelKind, ComponentType<TaskProps>> = {
   pattern: PatternTask,
@@ -46,6 +52,56 @@ export function LevelPage() {
   );
   const startRef = useRef(Date.now());
   const isLast = state.levelIndex === LEVELS.length - 1;
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [cue, setCue] = useState(false);
+
+  const updateCue = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCue(el.scrollHeight - el.clientHeight - el.scrollTop > 24);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    updateCue();
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateCue)
+        : null;
+    ro?.observe(el);
+    if (el.firstElementChild) ro?.observe(el.firstElementChild);
+    window.addEventListener("resize", updateCue);
+    const t = window.setTimeout(updateCue, 450); // после entrance-анимаций
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updateCue);
+      clearTimeout(t);
+    };
+  }, [updateCue]);
+
+  const scrollDown = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    audio.sfx.click();
+    el.scrollBy({ top: el.clientHeight * 0.8, behavior: "smooth" });
+    window.setTimeout(() => {
+      updateCue();
+      const r = el.getBoundingClientRect();
+      const items = Array.from(el.querySelectorAll<HTMLElement>("[data-nav]"));
+      const vis = items.find((i) => {
+        const b = i.getBoundingClientRect();
+        return (
+          b.top >= r.top &&
+          b.bottom <= r.bottom &&
+          !i.hasAttribute("data-dead") &&
+          !i.hasAttribute("disabled")
+        );
+      });
+      vis?.focus({ preventScroll: true });
+    }, 450);
+  };
 
   useNavFocus([done !== null]);
   useEffect(() => () => audio.stopMelody(), []);
@@ -107,15 +163,36 @@ export function LevelPage() {
           <b className="hint-count">{state.hintsLeft}</b>
         </Button>
       </div>
-      <div className="lvl-task scroll">
-        <Task
-          difficulty={state.difficulty}
-          hintTick={hintTick}
-          say={say}
-          onComplete={onComplete}
-        />
+
+      <div className={`lvl-body ${cue && !done ? "has-cue" : ""}`}>
+        <div
+          className="lvl-task scroll"
+          ref={scrollRef}
+          onScroll={updateCue}
+          onClickCapture={() => requestAnimationFrame(updateCue)}
+        >
+          <Task
+            difficulty={state.difficulty}
+            hintTick={hintTick}
+            say={say}
+            onComplete={onComplete}
+          />
+        </div>
+        {cue && !done && (
+          <Button
+            size="sm"
+            variant="ice"
+            className="scroll-cue"
+            onClick={scrollDown}
+            aria-label="Прокрутить вниз — ниже есть ещё"
+          >
+            Ниже есть ещё <IconBack className="cue-ico" />
+          </Button>
+        )}
       </div>
+
       <Guide text={guide.text} mood={guide.mood} />
+
       {done && (
         <LevelComplete
           levelIndex={state.levelIndex}
